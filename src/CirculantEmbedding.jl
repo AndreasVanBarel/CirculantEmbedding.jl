@@ -497,7 +497,7 @@ Symmetrizes A in all dimensions. E.g., `symmetrize([a₁,…,aₙ])` yields `[a�
 """
 function symmetrize(A::AbstractArray{T,N}) where {T,N}
     dims = 2collect(size(A)).-2
-    B = zeros(T,dims...)
+    B = Array{T,N}(undef, dims...)
     # iterate over all corners
     for corner = 0:2^N-1
         bs = Bool.(digits(corner,base=2,pad=N)) # bitrepresentation of corner number
