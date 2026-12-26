@@ -530,7 +530,7 @@ fct(v::Array{<:Real}) = FFTW.r2r(v,FFTW.REDFT00)
 
 function rfft_to_fft(A::Array{<:Number},even::Bool)
     d = ndims(A)
-    inv = [size(A,i):-1:1 for i in 2:d]
+    inv = [[1; size(A,i):-1:2] for i in 2:d]  
     Amirror = A[end-even:-1:2,inv...]
     return cat(A,conj.(Amirror);dims=1)
 end
