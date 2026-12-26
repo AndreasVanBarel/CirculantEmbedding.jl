@@ -71,8 +71,13 @@ x = randn(4,5,7)
 X = fft(x)
 rX = rfft(x)
 @test all(X[axes(rX)...] .== rX)
-
 @test norm(CirculantEmbedding.rfft_to_fft(rfft(x), true) - fft(x)) ≈ 0 atol=1e-10 #should be close to zero
+
+x = randn(3,4,6)
+X = fft(x)
+rX = rfft(x)
+@test all(X[axes(rX)...] .== rX)
+@test norm(CirculantEmbedding.rfft_to_fft(rfft(x), false) - fft(x)) ≈ 0 atol=1e-10 #should be close to zero
 
 
 ### NestedSymmetricCirculant
