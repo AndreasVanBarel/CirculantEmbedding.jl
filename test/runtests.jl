@@ -67,6 +67,14 @@ NC = NestedCirculant(symA)
 NSC = NestedSymmetricCirculant(A)
 @test norm(NSC-NC)==0 #should be exactly zero
 
+x = randn(4,5,7)
+X = fft(x)
+rX = rfft(x)
+@test all(X[axes(rX)...] .== rX)
+
+@test norm(CirculantEmbedding.rfft_to_fft(rfft(x), true) - fft(x)) ≈ 0 atol=1e-10 #should be close to zero
+
+
 ### NestedSymmetricCirculant
 
 # arithmetic: multiplication
