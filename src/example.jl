@@ -15,7 +15,7 @@ grid = RegularGrid(257,257)
 # Embedding in a circulant matrix
 C, padding = circulantembed(covfun,grid; print=1) 
 
-# Producing sampler
+# Producing sampler (executes circulantembed internally)
 sampler = gen_sampler(g, grid; extendsamples=true)
 
 # Taking a sample

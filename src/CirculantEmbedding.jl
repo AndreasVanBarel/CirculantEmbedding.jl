@@ -39,7 +39,7 @@ import LinearAlgebra: eigen, eigvals, eigvecs
 export StochField, Gaussian, LogNormal, Uniform, Deterministic
 export CovFun, HomogeneousCovFun, IsotropicCovFun, GeneralCovFun
 export exponentialcovariance, materncovariance, rationalquadraticcovariance
-export gen_sampler
+export gen_sampler, Sampler
 export ANestedCirculant, NestedCirculant, NestedSymmetricCirculant
 export covariancematrix, circulantembed, getblockstructure
 export eigvec
@@ -390,52 +390,12 @@ function circulantembed_naive(covfun::Union{HomogeneousCovFun,IsotropicCovFun}, 
 end
 
 """
-    upstate!(state::Vector{Int},ends)->Bool
-    
-Auxiliary function that can be used for implementing the variable depth for-loop
-    
-    for state[end] = 1:ends[end]
-        for state[end-1] = 1:ends[end-1]
-            ...
-                for state[1] = 1:ends[1]
-                    #body 
-                end 
-            ...
-        end
-    end
-
-This is done by
-
-    # ends is assumed to be defined
-    state = ones(Int,length(ends)) #loop state
-    for i = 1:prod(ends)
-        #body
-        upstate!(state, ends)
-    end    
-
-Importantly, the for-loop depth `length(ends)` is allowed to be unknown until runtime.
-
-upstate!(state,ends) traverses the elements in `state`. For each element, if it is smaller than the corresponding value in `ends`, that element is incremented and `false` is returned. If it is equal or larger than the corresponding element in `ends`, it is set to `1`, indicating that the for-loop corresponding to that element must now begin from the start. If all elements in `state` are larger than the corresponding elements in `ends`, the nested for-loops have finished and `true` is returned. The returned boolean can be used to implement the above with a while-loop instead.
-"""
-function upstate!(state::Vector{Int},ends)
-    for d = 1:length(state)
-        if state[d]≥ends[d]
-            state[d]=1
-        else
-            state[d]+=1
-            return false
-        end
-    end
-    return true
-end
-
-"""
     circulantembed(covfun::IsotropicCovFun, grid, padding)->NestedSymmetricCirculant
 
   * `covfun::IsotropicCovFun` - An isotropic covariance function.
   * `grid::RegularGrid` - a regular rectangular grid with `N` dimensions, i.e., `ndims(grid)==N`.
   * `padding::NTuple{N,Int}` - the number of padding in each of the `N` dimensions.
-Returns an `NestedSymmetricCirculant` in which the covariance matrix is embedded. The resulting matrix is not guaranteed to be positive definite. The `NestedSymmetricCirculant` is efficient and not stored explicitly, see [`NestedSymmetricCirculant`](@ref).
+Returns a `NestedSymmetricCirculant` in which the covariance matrix is embedded. The resulting matrix is not guaranteed to be positive definite. The `NestedSymmetricCirculant` is efficient and not stored explicitly, see [`NestedSymmetricCirculant`](@ref).
 """
 function circulantembed(covfun::IsotropicCovFun, grid::RegularGrid, padding)
     ndims(grid)==length(padding) || error("The number of elements in the given padding vector must coincide with the number of dimensions in the grid.")
@@ -746,6 +706,17 @@ eigvals(X::NestedSymmetricCirculant) = (symmetrize(fct(X.A)))[:]
 #########################
 ### SAMPLER GENERATOR ###
 #########################
+struct Sampler 
+    sf::StochField # Stochastic field
+    grid::RegularGrid # Original grid
+    extendedgrid::RegularGrid # Extended grid corresponding to the circulant embedding
+    C::ANestedCirculant # Circulant embedding of the covariance matrix
+    padding # Padding used for the circulant embedding
+    transform # FFT plan for generating samples 
+    sqrtλs # Square root of the eigenvalues of the circulant embedding, used for generating samples
+    seed::UInt # Seed used for reproducibility
+end
+
 """
     gen_sampler(sf::StochField, grid::RegularGrid; seed=rand(UInt), extendsamples::Bool=false, CEoptions...)->sampler::Function
 
@@ -776,15 +747,14 @@ function gen_sampler(sf::Gaussian, grid_given::RegularGrid; seed=rand(UInt), ext
     
     c = 1/√size(C,1)
     sqrtλs=c.*sqrt.(λs)
-    transform = plan_rfft(sqrtλs; flags=FFTW.MEASURE)
-    seed_derived = Base.hash(seed)
+    transform = plan_rfft(similar(sqrtλs); flags=FFTW.MEASURE)
 
     if extendsamples
         extendedgrid = extend(grid_given,size(λs).-size(grid_given)) #full grid corresponding to the circulant matrix
         extendedmean = sf.mean.(extendedgrid)
         function extendedsampler(i::Int) # function generates sample on the grid it was constructed at.
             extendedgrid
-            Random.seed!(seed_derived+i) # initializes random number generator with seed equal to seed_derived+i
+            Random.seed!([seed % UInt64, i % UInt64]) # seeds with the pair (seed,i), such that samplers with nearby seeds do not share samples
             extendedmean.+extendedsample_(sqrtλs; F=transform)
         end
         return extendedsampler
@@ -793,7 +763,7 @@ function gen_sampler(sf::Gaussian, grid_given::RegularGrid; seed=rand(UInt), ext
         mean = sf.mean.(grid)
         function sampler(i::Int) # function generates sample on the grid it was constructed at.
             grid
-            Random.seed!(seed_derived+i) # initializes random number generator with seed equal to seed_derived+i
+            Random.seed!([seed % UInt64, i % UInt64]) # seeds with the pair (seed,i), such that samplers with nearby seeds do not share samples
             mean.+sample_(sqrtλs; F=transform)[axes(grid)...]
         end
         return sampler
@@ -806,9 +776,8 @@ function gen_sampler(seed, sf::LogNormal, grid::RegularGrid; CEopts...)
 end
 
 function gen_sampler(seed, sf::Uniform, grid::RegularGrid)
-    seed_derived = Base.hash(seed)
     function sampler(i::Int)
-        Random.seed!(seed_derived+i)
+        Random.seed!([seed % UInt64, i % UInt64])
         value = sf.lowest + rand()*(sf.highest-covfun.lowest)
         fill(value,size(grid))
     end
@@ -840,6 +809,47 @@ function extendedsample_(sqrtλs::Array{Float64,N}, noise::Array{Float64,N}=rand
     complexdata = rfft_to_fft(complexdata,iseven(size(sqrtλs,1)))
     data = real.(complexdata).+imag.(complexdata) # Discrete Hartley transform
     data::Array{Float64,N}
+end
+
+# NOTE: Currently no longer used, replaced by the more efficient implementation using CartesianIndices and _fill_P!
+"""
+    upstate!(state::Vector{Int},ends)->Bool
+    
+Auxiliary function that can be used for implementing the variable depth for-loop
+    
+    for state[end] = 1:ends[end]
+        for state[end-1] = 1:ends[end-1]
+            ...
+                for state[1] = 1:ends[1]
+                    #body 
+                end 
+            ...
+        end
+    end
+
+This is done by
+
+    # ends is assumed to be defined
+    state = ones(Int,length(ends)) #loop state
+    for i = 1:prod(ends)
+        #body
+        upstate!(state, ends)
+    end    
+
+Importantly, the for-loop depth `length(ends)` is allowed to be unknown until runtime.
+
+upstate!(state,ends) traverses the elements in `state`. For each element, if it is smaller than the corresponding value in `ends`, that element is incremented and `false` is returned. If it is equal or larger than the corresponding element in `ends`, it is set to `1`, indicating that the for-loop corresponding to that element must now begin from the start. If all elements in `state` are larger than the corresponding elements in `ends`, the nested for-loops have finished and `true` is returned. The returned boolean can be used to implement the above with a while-loop instead.
+"""
+function upstate!(state::Vector{Int},ends)
+    for d = 1:length(state)
+        if state[d]≥ends[d]
+            state[d]=1
+        else
+            state[d]+=1
+            return false
+        end
+    end
+    return true
 end
 
 end
