@@ -441,17 +441,20 @@ function circulantembed(covfun::IsotropicCovFun, grid::RegularGrid, padding)
     ndims(grid)==length(padding) || error("The number of elements in the given padding vector must coincide with the number of dimensions in the grid.")
 
     Esize = Tuple(size(grid).+padding) # Extended grid size
-    P = Array{Float64,ndims(grid)}(undef,Esize) # Allocate tensor that will store all distinct values of the covariance matrix
-    Δs = getΔ(grid) # Get grid lengths in all directions
-
-    state = ones(Int,ndims(grid)) #loop state
-    for i = 1:prod(Esize)
-        inds = state.-1
-        point = Point(inds.*Δs)
-        P[state...] = covfun(point)
-        upstate!(state, Esize)
-    end
+    P = Array{Float64}(undef,Esize) # Tensor containing all distinct values of the covariance matrix
+    _fill_P!(P, covfun, Tuple(getΔ(grid)))
     return NestedSymmetricCirculant(P)
+end
+
+# Sets each P[I] to the covariance at the offset that belongs to index I. In each dimension, the
+# indices 1,…,n correspond to the offsets 0,…,n-1. Negative offsets are not needed, since an isotropic
+# covariance function is invariant under sign changes in any one element of the offset.
+function _fill_P!(P::Array{Float64,N}, covfun::IsotropicCovFun, Δs::NTuple{N,Float64}) where N
+    for I in CartesianIndices(P)
+        offset = Tuple(I).-1
+        P[I] = covfun(Point(offset.*Δs))
+    end
+    return P
 end
 
 """
