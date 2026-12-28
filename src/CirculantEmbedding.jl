@@ -715,7 +715,7 @@ See also [`GaussianSampler`](@ref), [`LogNormalSampler`](@ref), [`UniformSampler
 """
 abstract type AbstractSampler end
 
-show(io::IO, s::AbstractSampler) = print(io, "$(typeof(s)) with seed $(s.seed) on a grid of size $(size(s.grid)) for: $(s.sf)")
+show(io::IO, s::AbstractSampler) = print(io, "$(typeof(s)) with seed $(s.seed) on a grid of size $(size(s.grid)) for $(s.sf)")
 
 """
     GaussianSampler
