@@ -39,7 +39,7 @@ import LinearAlgebra: eigen, eigvals, eigvecs
 export StochField, Gaussian, LogNormal, Uniform, Deterministic
 export CovFun, HomogeneousCovFun, IsotropicCovFun, GeneralCovFun
 export exponentialcovariance, materncovariance, rationalquadraticcovariance
-export gen_sampler, Sampler
+export gen_sampler, AbstractSampler, GaussianSampler, LogNormalSampler, UniformSampler, DeterministicSampler
 export ANestedCirculant, NestedCirculant, NestedSymmetricCirculant
 export covariancematrix, circulantembed, getblockstructure
 export eigvec
@@ -706,10 +706,29 @@ eigvals(X::NestedSymmetricCirculant) = (symmetrize(fct(X.A)))[:]
 #########################
 ### SAMPLER GENERATOR ###
 #########################
-struct Sampler 
-    sf::StochField # Stochastic field
+"""
+    AbstractSampler
+
+Abstract type representing all samplers, as created by [`gen_sampler`](@ref). Every `sampler::AbstractSampler` has fields `sf`, `grid` and `seed`, and `sampler(i::Int)` returns the `i`-th sample on `sampler.grid`.
+
+See also [`GaussianSampler`](@ref), [`LogNormalSampler`](@ref), [`UniformSampler`](@ref), and [`DeterministicSampler`](@ref).
+"""
+abstract type AbstractSampler end
+
+show(io::IO, s::AbstractSampler) = print(io, "$(typeof(s)) with seed $(s.seed) on a grid of size $(size(s.grid)) for: $(s.sf)")
+
+"""
+    GaussianSampler
+
+Generates samples of a [`Gaussian`](@ref) stochastic field using the circulant embedding method. It should be created using [`gen_sampler`](@ref). 
+
+Calling `sampler(i::Int; extendsamples::Bool=false)` on some `sampler::GaussianSampler` returns the `i`-th sample on `sampler.grid`, or on the full `sampler.extendedgrid` if`extendsamples=true`.
+"""
+struct GaussianSampler <: AbstractSampler
+    sf::Gaussian # Stochastic field
     grid::RegularGrid # Original grid
     extendedgrid::RegularGrid # Extended grid corresponding to the circulant embedding
+    mean # Mean of the field, evaluated on extendedgrid
     C::ANestedCirculant # Circulant embedding of the covariance matrix
     padding # Padding used for the circulant embedding
     transform # FFT plan for generating samples 
@@ -717,18 +736,79 @@ struct Sampler
     seed::UInt # Seed used for reproducibility
 end
 
+function (s::GaussianSampler)(i::Int; extendsamples::Bool=false)
+    Random.seed!([s.seed % UInt64, i % UInt64]) # seeds with the pair (seed,i), such that samplers with nearby seeds do not share samples
+    if extendsamples
+        return s.mean.+extendedsample_(s.sqrtλs; F=s.transform)
+    else
+        return view(s.mean,axes(s.grid)...).+sample_(s.sqrtλs; F=s.transform)[axes(s.grid)...]
+    end
+end
+
 """
-    gen_sampler(sf::StochField, grid::RegularGrid; seed=rand(UInt), extendsamples::Bool=false, CEoptions...)->sampler::Function
+    LogNormalSampler
+
+Generates samples of a [`LogNormal`](@ref) stochastic field by exponentiating the samples of a [`GaussianSampler`](@ref) for the underlying Gaussian field. It should be created using [`gen_sampler`](@ref). 
+
+Calling `sampler(i::Int; extendsamples::Bool=false)` on some `sampler::LogNormalSampler` returns the `i`-th sample on `sampler.grid`, or on the full `sampler.extendedgrid` if `extendsamples=true`.
+"""
+struct LogNormalSampler <: AbstractSampler
+    sf::LogNormal # Stochastic field
+    grid::RegularGrid # Original grid
+    extendedgrid::RegularGrid # Extended grid corresponding to the circulant embedding
+    seed::UInt # Seed used for reproducibility
+    gaussiansampler::GaussianSampler # Sampler for the underlying Gaussian field
+end
+
+(s::LogNormalSampler)(i::Int; extendsamples::Bool=false) = exp.(s.gaussiansampler(i; extendsamples))
+
+"""
+    UniformSampler
+
+Generates samples of a [`Uniform`](@ref) stochastic field. It is created using [`gen_sampler`](@ref). 
+
+Calling `sampler(i::Int)` returns the `i`-th sample on `sampler.grid`.
+"""
+struct UniformSampler <: AbstractSampler
+    sf::Uniform # Stochastic field
+    grid::RegularGrid # Grid on which samples are returned
+    seed::UInt # Seed used for reproducibility
+end
+
+function (s::UniformSampler)(i::Int)
+    Random.seed!([s.seed % UInt64, i % UInt64]) # seeds with the pair (seed,i), such that samplers with nearby seeds do not share samples
+    value = s.sf.lowest + rand()*(s.sf.highest-s.sf.lowest)
+    return fill(value,size(s.grid))
+end
+
+"""
+    DeterministicSampler
+
+Generates samples of a [`Deterministic`](@ref) stochastic field, which are all equal. It is created using [`gen_sampler`](@ref). 
+
+Calling `sampler(i::Int)` returns the `i`-th sample on `sampler.grid`. 
+"""
+struct DeterministicSampler <: AbstractSampler
+    sf::Deterministic # Stochastic field
+    grid::RegularGrid # Grid on which samples are returned
+    values # The deterministic function, evaluated on grid
+    seed::UInt # Has no influence on the samples
+end
+
+(s::DeterministicSampler)(i::Int) = copy(s.values) # copy, such that modifying a sample does not affect later samples
+
+"""
+    gen_sampler(sf::StochField, grid::RegularGrid; seed=rand(UInt), CEoptions...)->sampler
 
 Generates a sampler to sample the stochastic field `sf` on the grid `grid` using the circulant embedding (CE) method for Gaussian and Lognormal stochastic fields. For the other trivial stochastic field types, trivial methods are used; see [`StochField`](@ref). 
 
-Returns a function `sampler` with signature 
+The returned `sampler` can be called as
 
     sampler(i::Int) -> Array{Float64, ndims(grid)}
 
 which is used to generate the `i`-th sample. The samples are reproducible since `sampler(i)` always returns the same result. The optional `seed` argument of `gen_sampler` allows for the creation of different independent samplers.  
 
-The CE method first attempts to embed the covariance matrix in a circulant matrix using `circulantembed(sf.covfun,grid; CEoptions)`, i.e., searching an appropriate amount of grid padding such that the resulting circulant matrix is positive semidefinite. This part can be tuned using `CEoptions`. The sampler returns samples on the full extended grid if `extendsamples=true` is passed. A reference to the grid can be found using `sampler.extendedgrid`. 
+For Gaussian and LogNormal fields, this function first attempts to embed the covariance matrix in a circulant matrix using `circulantembed(sf.covfun,grid; CEoptions)`, i.e., searching an appropriate amount of grid padding such that the resulting circulant matrix is positive semidefinite. This part can be tuned using `CEoptions`. For Gaussian and LogNormal fields, `sampler(i; extendsamples=true)` returns the `i`-th sample on the full extended grid, which can be found using `sampler.extendedgrid`. 
 
 # Basic usage
 ```julia-repl
@@ -738,8 +818,8 @@ sampler = gen_sampler(sf, grid)
 sampler(1)
 ```
 """
-function gen_sampler(sf::Gaussian, grid_given::RegularGrid; seed=rand(UInt), extendsamples::Bool=false, CEoptions...)
-    C,padding = circulantembed(sf.covfun,grid_given; CEoptions...)
+function gen_sampler(sf::Gaussian, grid::RegularGrid; seed=rand(UInt), CEoptions...)
+    C,padding = circulantembed(sf.covfun,grid; CEoptions...)
 
     getλs(C::NestedCirculant) = real.(fft(C.A))
     getλs(C::NestedSymmetricCirculant) = symmetrize(fct(C.A))
@@ -747,45 +827,25 @@ function gen_sampler(sf::Gaussian, grid_given::RegularGrid; seed=rand(UInt), ext
     
     c = 1/√size(C,1)
     sqrtλs=c.*sqrt.(λs)
-    transform = plan_rfft(similar(sqrtλs); flags=FFTW.MEASURE)
+    transform = plan_rfft(similar(sqrtλs); flags=FFTW.MEASURE) # planning with FFTW.MEASURE overwrites its input, hence similar(...)
 
-    if extendsamples
-        extendedgrid = extend(grid_given,size(λs).-size(grid_given)) #full grid corresponding to the circulant matrix
-        extendedmean = sf.mean.(extendedgrid)
-        function extendedsampler(i::Int) # function generates sample on the grid it was constructed at.
-            extendedgrid
-            Random.seed!([seed % UInt64, i % UInt64]) # seeds with the pair (seed,i), such that samplers with nearby seeds do not share samples
-            extendedmean.+extendedsample_(sqrtλs; F=transform)
-        end
-        return extendedsampler
-    else
-        grid = grid_given
-        mean = sf.mean.(grid)
-        function sampler(i::Int) # function generates sample on the grid it was constructed at.
-            grid
-            Random.seed!([seed % UInt64, i % UInt64]) # seeds with the pair (seed,i), such that samplers with nearby seeds do not share samples
-            mean.+sample_(sqrtλs; F=transform)[axes(grid)...]
-        end
-        return sampler
-    end
+    extendedgrid = extend(grid,size(λs).-size(grid)) # full grid corresponding to the circulant matrix
+    mean = sf.mean.(extendedgrid)
+    return GaussianSampler(sf, grid, extendedgrid, mean, C, padding, transform, sqrtλs, seed % UInt)
 end
 
-function gen_sampler(seed, sf::LogNormal, grid::RegularGrid; CEopts...)
-    gaussian_sampler = gen_sampler(seed,Gaussian(sf.mean,sf.covfun),grid; CEopts...)
-    return i::Int->exp.(gaussian_sampler(i))
+# Note: perhaps not the most elegant thing to do, but it allows reusing the Gaussian sampler for the LogNormal case. I don't want to "merge" the implementations. 
+function gen_sampler(sf::LogNormal, grid::RegularGrid; kwargs...)
+    g = gen_sampler(Gaussian(sf.mean,sf.covfun), grid; kwargs...)
+    return LogNormalSampler(sf, g.grid, g.extendedgrid, g.seed, g)
 end
 
-function gen_sampler(seed, sf::Uniform, grid::RegularGrid)
-    function sampler(i::Int)
-        Random.seed!([seed % UInt64, i % UInt64])
-        value = sf.lowest + rand()*(sf.highest-covfun.lowest)
-        fill(value,size(grid))
-    end
+function gen_sampler(sf::Uniform, grid::RegularGrid; seed=rand(UInt))
+    return UniformSampler(sf, grid, seed % UInt)
 end
 
-function gen_sampler(seed, sf::Deterministic, grid::RegularGrid)
-    deterministic_values = sf.fun.(grid)
-    sampler(i::Int) = deterministic_values
+function gen_sampler(sf::Deterministic, grid::RegularGrid; seed=rand(UInt))
+    return DeterministicSampler(sf, grid, sf.fun.(grid), seed % UInt)
 end
 
 # internal function for efficient sampling given sqrtλs

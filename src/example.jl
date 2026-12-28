@@ -16,10 +16,10 @@ grid = RegularGrid(257,257)
 C, padding = circulantembed(covfun,grid; print=1) 
 
 # Producing sampler (executes circulantembed internally)
-sampler = gen_sampler(g, grid; extendsamples=true)
+sampler = gen_sampler(g, grid)
 
 # Taking a sample
-sample = sampler(1)
+sample = sampler(1; extendsamples=true)
 extendedgrid = sampler.extendedgrid
 
 ## Plotting

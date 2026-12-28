@@ -50,10 +50,10 @@ It is also possible to generate samples on the full extended grid:
 
 ```julia
 # Generate a sampler (this time with given seed)
-sampler = gen_sampler(g, grid; seed=0, extendsamples=true)
+sampler = gen_sampler(g, grid; seed=0)
 
 # Take a sample
-sample = sampler(1)
+sample = sampler(1; extendsamples=true)
 
 # Access to the extendedgrid
 extendedgrid = sampler.extendedgrid

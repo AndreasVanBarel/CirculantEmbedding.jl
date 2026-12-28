@@ -1,6 +1,7 @@
 println("Testing...")
 
 using Test
+using FFTW
 
 
 ##############################
