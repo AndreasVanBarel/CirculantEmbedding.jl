@@ -301,8 +301,8 @@ struct Deterministic <: StochField
 end
 Deterministic(value::Number) = Deterministic(x->value)
 
-show(io::IO, sf::Gaussian) = print(io, "Gaussian field with mean $(sf.mean) and covariance $(sf.covfun)")
-show(io::IO, sf::LogNormal) = print(io, "LogNormal field e^z with z Gaussian with mean $(sf.mean) and covariance $(sf.covfun)")
+show(io::IO, sf::Gaussian) = print(io, "Gaussian field with $(typeof(sf.covfun)) covariance")
+show(io::IO, sf::LogNormal) = print(io, "LogNormal field e^z with z a Gaussian field with $(typeof(sf.covfun)) covariance")
 show(io::IO, sf::Uniform) = print(io, "Uniform field on [$(sf.lowest),$(sf.highest)]")
 show(io::IO, sf::Deterministic) = print(io, "Deterministic field equal to $(sf.fun)")
 
